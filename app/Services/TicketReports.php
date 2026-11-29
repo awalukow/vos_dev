@@ -2,6 +2,7 @@
 namespace App\Services;
 
 use App\Models\{TicketEvent,TicketOrder};
+use Illuminate\Support\Facades\DB;
 
 class TicketReports {
     public function orders(array $filters=[],bool $includeRemoved=false) {
@@ -55,6 +56,66 @@ class TicketReports {
         }
         $referrals=array_values($referrals);
         usort($referrals,fn($a,$b)=>($b['seats']<=>$a['seats']) ?: (($b['revenue']<=>$a['revenue']) ?: strcmp($a['code'],$b['code'])));
-        return compact('events','selected','totals','rows','statuses')+['referrals'=>array_slice($referrals,0,5),'generatedAt'=>now()->timezone('Asia/Jakarta')];
+
+        // Attendance is counted per paid, active ticket. For "all concerts", the
+        // headline is the unweighted average of each concert's attendance rate.
+        $attendanceRows=DB::table('ticket_order_items as items')
+            ->join('ticket_orders as orders','orders.id','=','items.ticket_order_id')
+            ->whereIn('orders.ticket_event_id',$scope->modelKeys())
+            ->where('orders.RowStatus',0)->where('orders.status','paid')->where('items.RowStatus',0)
+            ->select('orders.ticket_event_id')
+            ->selectRaw('COUNT(items.id) as paid_tickets')
+            ->selectRaw('SUM(CASE WHEN items.checked_in_at IS NOT NULL THEN 1 ELSE 0 END) as checked_in_tickets')
+            ->groupBy('orders.ticket_event_id')->get()->keyBy('ticket_event_id');
+        $checkinStats=[];
+        foreach ($scope as $event) {
+            $stats=$attendanceRows->get($event->id);
+            $paidTickets=(int)($stats->paid_tickets??0);
+            $checkedIn=(int)($stats->checked_in_tickets??0);
+            $checkinStats[]=['event'=>$event,'paid_tickets'=>$paidTickets,'checked_in_tickets'=>$checkedIn,
+                'rate'=>$paidTickets?round($checkedIn/$paidTickets*100,1):null];
+        }
+        $measuredRates=array_values(array_filter(array_column($checkinStats,'rate'),fn($rate)=>$rate!==null));
+        $checkinSummary=[
+            'average_rate'=>count($measuredRates)?round(array_sum($measuredRates)/count($measuredRates),1):null,
+            'paid_tickets'=>array_sum(array_column($checkinStats,'paid_tickets')),
+            'checked_in_tickets'=>array_sum(array_column($checkinStats,'checked_in_tickets')),
+            'concerts_counted'=>count($measuredRates),
+        ];
+
+        // This report intentionally ignores the selected-concert filter. A
+        // customer counts as a repeat purchaser after buying paid tickets for
+        // at least two distinct active concerts.
+        $purchases=DB::table('ticket_orders as orders')
+            ->join('ticket_order_items as items','items.ticket_order_id','=','orders.id')
+            ->join('customers','customers.id','=','orders.customer_id')
+            ->whereIn('orders.ticket_event_id',$events->modelKeys())
+            ->where('orders.RowStatus',0)->where('orders.status','paid')->where('items.RowStatus',0)
+            ->select('orders.customer_id','customers.name','customers.email','orders.ticket_event_id')
+            ->selectRaw('COUNT(items.id) as paid_tickets')
+            ->selectRaw('SUM(CASE WHEN items.checked_in_at IS NOT NULL THEN 1 ELSE 0 END) as checked_in_tickets')
+            ->groupBy('orders.customer_id','customers.name','customers.email','orders.ticket_event_id')
+            ->get();
+        $purchasers=[];
+        foreach ($purchases as $purchase) {
+            $customerId=(int)$purchase->customer_id;
+            if (!isset($purchasers[$customerId])) $purchasers[$customerId]=[
+                'name'=>$purchase->name,'email'=>$purchase->email,'concerts_purchased'=>0,
+                'concerts_attended'=>0,'concerts_no_show'=>0,'paid_tickets'=>0,
+                'checked_in_tickets'=>0,'not_checked_in_tickets'=>0,
+            ];
+            $tickets=(int)$purchase->paid_tickets;
+            $checkedIn=(int)$purchase->checked_in_tickets;
+            $purchasers[$customerId]['concerts_purchased']++;
+            $purchasers[$customerId]['concerts_attended']+=$checkedIn>0?1:0;
+            $purchasers[$customerId]['concerts_no_show']+=$checkedIn===0?1:0;
+            $purchasers[$customerId]['paid_tickets']+=$tickets;
+            $purchasers[$customerId]['checked_in_tickets']+=$checkedIn;
+            $purchasers[$customerId]['not_checked_in_tickets']+=$tickets-$checkedIn;
+        }
+        $purchaserRows=array_values(array_filter($purchasers,fn($purchaser)=>$purchaser['concerts_purchased']>=2));
+        usort($purchaserRows,fn($a,$b)=>($b['concerts_purchased']<=>$a['concerts_purchased']) ?: strcmp($a['name'],$b['name']));
+
+        return compact('events','selected','totals','rows','statuses','checkinStats','checkinSummary','purchaserRows')+['referrals'=>array_slice($referrals,0,5),'generatedAt'=>now()->timezone('Asia/Jakarta')];
     }
 }

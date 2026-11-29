@@ -86,13 +86,16 @@ class TicketBooking {
             TicketDelivery::audit('booking.free_confirmed',$order->reference,null,['customer_id'=>$order->customer_id]);
         },3);
     }
-    public function review(TicketOrder $order, int $actor, bool $approve, ?string $note): void {
-        DB::transaction(function () use ($order,$actor,$approve,$note) {
+    public function review(TicketOrder $order, int $actor, string $decision, ?string $note): void {
+        if (!in_array($decision,['approve','reject','cancel'],true)) throw new \InvalidArgumentException('Invalid payment review decision.');
+        DB::transaction(function () use ($order,$actor,$decision,$note) {
             TicketEvent::withoutGlobalScope('active')->lockForUpdate()->findOrFail($order->ticket_event_id);
             $order = TicketOrder::lockForUpdate()->findOrFail($order->id);
             if ($order->status !== 'payment_review') $this->fail('This payment has already been reviewed or is not awaiting review.');
-            $order->update(['status'=>$approve?'paid':'rejected','reviewed_by'=>$actor,'reviewed_at'=>now(),'review_note'=>$note]);
-            TicketDelivery::audit($approve?'payment.approved':'payment.rejected',$order->reference,$actor,['note'=>$note]);
+            $status=$decision==='approve'?'paid':($decision==='cancel'?'cancelled':'rejected');
+            $action=$decision==='approve'?'payment.approved':($decision==='cancel'?'payment.cancelled':'payment.rejected');
+            $order->update(['status'=>$status,'reviewed_by'=>$actor,'reviewed_at'=>now(),'review_note'=>$note]);
+            TicketDelivery::audit($action,$order->reference,$actor,['note'=>$note]);
         },3);
     }
 

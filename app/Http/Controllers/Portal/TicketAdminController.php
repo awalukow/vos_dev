@@ -148,7 +148,7 @@ class TicketAdminController extends Controller {
     }
     public function payments() {
         $orders=TicketOrder::with(['customer'=>fn($q)=>$q->when(auth('portal')->user()->isAdministrator() || auth('portal')->user()->isAdm2(),fn($q)=>$q->with('emailFailures')),'event','items','latestEmailDelivery'])->where('status','payment_review')->oldest('proof_uploaded_at')->paginate(20);
-        $recent=TicketOrder::with(['customer'=>fn($q)=>$q->when(auth('portal')->user()->isAdministrator() || auth('portal')->user()->isAdm2(),fn($q)=>$q->with('emailFailures')),'event','latestEmailDelivery'])->whereIn('status',['paid','rejected'])->latest('reviewed_at')->take(20)->get();
+        $recent=TicketOrder::with(['customer'=>fn($q)=>$q->when(auth('portal')->user()->isAdministrator() || auth('portal')->user()->isAdm2(),fn($q)=>$q->with('emailFailures')),'event','latestEmailDelivery'])->whereIn('status',['paid','rejected','cancelled'])->latest('reviewed_at')->take(20)->get();
         return view('portal.ticketing.payments',compact('orders','recent'));
     }
     public function proof(TicketOrder $order) {
@@ -156,11 +156,21 @@ class TicketAdminController extends Controller {
         return response()->file(Storage::disk('local')->path($order->proof_path),['Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff']);
     }
     public function review(Request $r,TicketOrder $order,TicketBooking $booking,TicketDelivery $delivery) {
-        $r->validate(['decision'=>'required|in:approve,reject','note'=>'nullable|required_if:decision,reject|string|max:1000']);
+        $user=auth('portal')->user();
+        $isAdmin=$user && ($user->isAdministrator() || $user->isAdm2());
+        $r->validate([
+            'decision'=>'required|in:approve,reject,cancel',
+            'note'=>'nullable|required_if:decision,reject,cancel|string|max:1000',
+            'skip_email'=>'nullable|boolean',
+        ]);
+        $skipEmail=$r->boolean('skip_email');
+        if (($r->decision==='cancel' || $skipEmail) && !$isAdmin) abort(403);
         $approved=$r->decision==='approve';
-        $booking->review($order,$this->actor(),$approved,$r->note);
-        if ($approved && !$delivery->tickets($order)) return back()->with('error','Payment approved and tickets issued, but email failed. Use Resend tickets. The customer can also open My tickets.');
-        return back()->with('success',$approved?'Payment approved. Ticket email submitted to the mail server; delivery is not confirmed.':'Payment rejected and inventory released.');
+        $booking->review($order,$this->actor(),$r->decision,$r->note);
+        if ($approved && !$skipEmail && !$delivery->tickets($order)) return back()->with('error','Payment approved and tickets issued, but email failed. Use Resend tickets. The customer can also open My tickets.');
+        if ($approved && $skipEmail) return back()->with('success','Payment approved and tickets issued. No email was sent; the customer can open My tickets.');
+        if ($r->decision==='cancel') return back()->with('success','Payment cancelled and inventory released. No email was sent.');
+        return back()->with('success','Payment rejected and inventory released.');
     }
     public function resend(TicketOrder $order,TicketDelivery $delivery) {
         abort_unless($order->status==='paid',422);

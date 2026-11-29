@@ -201,11 +201,14 @@
     const manualForm = document.getElementById('manual-form');
     const manualInput = document.getElementById('ticket-code');
     const csrf = document.querySelector('meta[name="csrf-token"]').content;
+    const logEndpoint = @json($showLiveLog ? route('portal.ticketing.checkin.log') : null);
+    const logList = document.getElementById('checkin-log-list');
     const canvas = document.createElement('canvas');
     const canvasContext = canvas.getContext('2d', {willReadFrequently:true});
     let stream = null, detector = null, decoderMode = '', scanning = false, facing = 'environment', busy = false;
     let resultTimer = null, resultResetTimer = null, resultAnimationTimer = null, lastDetectedToken = '', lastDetectedAt = 0;
     const recentCameraScans = new Map();
+    let logTimer = null, renderedLogIds = '';
 
     function loadFallbackDecoder() {
         if (window.jsQR) return Promise.resolve();
@@ -288,6 +291,64 @@
         document.getElementById('event-title').textContent = data.event || '';
         document.getElementById('checkin-time').textContent = data.checked_in_at || '';
         details.hidden = false;
+    }
+    function renderCheckinLog(items) {
+        if (!logList) return;
+        if (!items.length) {
+            logList.innerHTML = '<div class="checkin-log-empty">No tickets checked in yet.</div>';
+            renderedLogIds = '';
+            return;
+        }
+
+        const ids = items.map(item => String(item.id)).join(',');
+        if (ids === renderedLogIds) return;
+        const previousFirstId = logList.querySelector('.checkin-log-row')?.dataset.id;
+        const fragment = document.createDocumentFragment();
+        for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'checkin-log-row';
+            row.dataset.id = item.id;
+            if (previousFirstId && String(item.id) === String(items[0].id) && String(item.id) !== previousFirstId) row.classList.add('is-new');
+
+            const guest = document.createElement('span');
+            guest.className = 'checkin-log-guest';
+            guest.textContent = item.guest || 'Guest';
+            const ticket = document.createElement('span');
+            ticket.className = 'checkin-log-ticket';
+            ticket.textContent = item.ticket || 'Ticket';
+            const color = /^#[0-9a-f]{6}$/i.test(item.ticket_color || '') ? item.ticket_color : '';
+            if (color) {
+                ticket.style.color = color;
+                ticket.style.backgroundColor = color + '22';
+                ticket.style.borderColor = color + '88';
+            }
+            const event = document.createElement('span');
+            event.className = 'checkin-log-event';
+            event.textContent = item.event || '';
+            const time = document.createElement('time');
+            time.className = 'checkin-log-time';
+            time.textContent = item.checked_in_at || '';
+            row.append(guest, ticket, event, time);
+            fragment.appendChild(row);
+        }
+        logList.replaceChildren(fragment);
+        renderedLogIds = ids;
+    }
+    async function refreshCheckinLog() {
+        if (!logEndpoint || !logList) return;
+        clearTimeout(logTimer);
+        if (document.hidden) {
+            logTimer = setTimeout(refreshCheckinLog, 5000);
+            return;
+        }
+        try {
+            const response = await fetch(logEndpoint, {credentials:'same-origin',cache:'no-store',headers:{'Accept':'application/json'}});
+            if (response.status === 401 || response.status === 403) return;
+            if (!response.ok) throw new Error('Unable to refresh log');
+            const data = await response.json();
+            renderCheckinLog(data.items || []);
+        } catch (_) { /* Retry on the next lightweight refresh. */ }
+        logTimer = setTimeout(refreshCheckinLog, 3000);
     }
     async function check(value) {
         const token = extractToken(value);
@@ -450,6 +511,12 @@
     switchButton.addEventListener('click', async () => { facing = facing === 'environment' ? 'user' : 'environment'; stopCamera(); await startCamera(); });
     manualForm.addEventListener('submit', event => { event.preventDefault(); check(manualInput.value); });
     window.addEventListener('pagehide', stopCamera);
+    if (logEndpoint) {
+        refreshCheckinLog();
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) { clearTimeout(logTimer); refreshCheckinLog(); }
+        });
+    }
 })();
 </script>
 @endsection
