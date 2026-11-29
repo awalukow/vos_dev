@@ -5,7 +5,10 @@
 <div class="checkin-page {{ $showLiveLog ? 'has-live-log' : '' }}">
     <div class="checkin-heading">
         <div><div class="eyebrow">Ticketing / Entrance</div><h1 class="admin-title">Ticket Check In</h1><p class="muted">Scan each guest’s ticket QR code. Valid tickets are checked in instantly.</p></div>
-        <span class="connection-state" id="connection-state"><i></i><span>Ready to scan</span></span>
+        <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;justify-content:flex-end">
+            @if($canViewRecords)<a class="btn btn-secondary" href="{{ route('portal.ticketing.checkin.records') }}">Check In Records</a>@endif
+            <span class="connection-state" id="connection-state"><i></i><span>Ready to scan</span></span>
+        </div>
     </div>
 
     <div class="checkin-grid">

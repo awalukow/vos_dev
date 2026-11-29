@@ -11,4 +11,5 @@ class TicketOrderItem extends Model {
     }
     public function ticketClass() { return $this->belongsTo(TicketClass::class, 'ticket_class_id'); }
     public function order() { return $this->belongsTo(TicketOrder::class,'ticket_order_id'); }
+    public function checkinOfficer() { return $this->belongsTo(PortalUser::class, 'checked_in_by'); }
 }

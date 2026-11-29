@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Portal;
 
 use App\Http\Controllers\Controller;
 use App\Models\TicketOrderItem;
+use App\Services\TicketWorkbook;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,9 +15,45 @@ class TicketCheckinController extends Controller
     {
         $showLiveLog = auth('portal')->user()->hasRole('administrator')
             || auth('portal')->user()->hasRole('ticket_operator');
+        $canViewRecords = auth('portal')->user()->canManageTicketing();
 
-        return response()->view('portal.ticketing.checkin', compact('showLiveLog'))
+        return response()->view('portal.ticketing.checkin', compact('showLiveLog', 'canViewRecords'))
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function records()
+    {
+        $records = $this->checkedInItems()->paginate(50);
+
+        return response()->view('portal.ticketing.checkin-records', compact('records'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function export(TicketWorkbook $workbook)
+    {
+        $rows = $this->checkedInItems()->get()->map(fn (TicketOrderItem $item) => [
+            $item->order?->booking_code ?? '',
+            $item->order?->customer?->name ?? '',
+            $item->order?->customer?->phone ?? '',
+            $item->seat_label ?: 'Free Seating',
+            $item->checked_in_at?->timezone('Asia/Jakarta')->format('Y-m-d H:i:s') ?? '',
+            $item->checkinOfficer?->name ?? '',
+        ])->all();
+
+        return $workbook->download('ticket-checkin-records.xlsx', [[
+            'name' => 'Check In Records',
+            'headers' => ['Booking Code', 'Customer Name', 'Customer Phone Number', 'Customer Seat', 'Checked in Time', 'Checkin Officer'],
+            'widths' => [18, 28, 22, 22, 23, 24],
+            'rows' => $rows,
+        ]]);
+    }
+
+    private function checkedInItems()
+    {
+        return TicketOrderItem::query()
+            ->whereNotNull('checked_in_at')
+            ->with(['order.customer', 'checkinOfficer'])
+            ->orderByDesc('checked_in_at');
     }
 
     public function log(): JsonResponse

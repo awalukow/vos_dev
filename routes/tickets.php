@@ -78,6 +78,10 @@ Route::prefix('portal/ticketing')->name('portal.ticketing.')->middleware('portal
     Route::get('/checkin', [\App\Http\Controllers\Portal\TicketCheckinController::class, 'index'])->name('checkin');
     Route::post('/checkin/scan', [\App\Http\Controllers\Portal\TicketCheckinController::class, 'scan'])->middleware('throttle:120,1')->name('checkin.scan');
     Route::get('/checkin/log', [\App\Http\Controllers\Portal\TicketCheckinController::class, 'log'])->middleware('portal.role:administrator,ticket_operator')->name('checkin.log');
+    Route::middleware(TicketStaff::class.':checkin-records')->group(function () {
+        Route::get('/checkin/records', [\App\Http\Controllers\Portal\TicketCheckinController::class, 'records'])->name('checkin.records');
+        Route::get('/checkin/records/export', [\App\Http\Controllers\Portal\TicketCheckinController::class, 'export'])->name('checkin.records.export');
+    });
     Route::middleware(TicketStaff::class.':fees')->group(function () {
         Route::get('/methods',[Admin::class,'methods'])->name('methods');
         Route::post('/fees',[Admin::class,'fees'])->name('fees.update');

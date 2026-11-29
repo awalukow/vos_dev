@@ -83,6 +83,17 @@ class PortalUser extends Authenticatable
             || in_array('ticketing.methods', $this->accessibleMenuKeys(), true);
     }
 
+    public function canManageTicketing(): bool
+    {
+        if ($this->isAdministrator() || $this->isAdm2()) {
+            return true;
+        }
+
+        return collect($this->accessibleMenuKeys())->contains(
+            fn (string $key) => str_starts_with($key, 'ticketing.') && $key !== 'ticketing.checkin'
+        );
+    }
+
     public function maxRoleLevel(): int
     {
         return $this->roles->max('level') ?? 0;
